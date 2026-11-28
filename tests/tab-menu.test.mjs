@@ -8,6 +8,7 @@ import { registerHooks } from "node:module";
 // state (suspend-policy.js: SUSPEND_REQUESTS, SUSPEND_STATE).
 const REQUESTS = "tincho.suspend.requests";
 const STATE = "tincho.suspend.state";
+const WINDOWS = "tincho.suspend.windows";
 const PIN = "herdr.never-suspend";
 const SUSPENDED = "herdr.suspended";
 
@@ -99,6 +100,15 @@ function choose(view, label) {
 }
 
 const leaderSays = (agents = {}, results = {}) => state.shared.set(STATE, { agents, results });
+// A tab-tree copy's window entry: these terminals are in its focused tab.
+const windowFocuses = (addresses, at = Date.now()) =>
+  state.shared.set(WINDOWS, { w1: { at, focused: Object.fromEntries(addresses.map((a) => [a, at])), seen: {} } });
+// The live state behind each live reason, so the menu's own check agrees.
+function liveFor(reason) {
+  if (reason === "focused") windowFocuses(["t7"]);
+  if (reason === "working" || reason === "blocked") state.terminals[0].status = reason;
+  if (reason === "not-idle") state.terminals[0].status = null;
+}
 
 test("an agent tab shows Suspend now and Never suspend", () => {
   reset();
@@ -175,6 +185,7 @@ const TEXTS = {
 test("every reason has readable text, from the shared reasons and from a request's result", () => {
   for (const [reason, text] of Object.entries(TEXTS)) {
     reset({ terminals: [agent("t7", reason === "pinned" ? { [PIN]: "1" } : {})] });
+    liveFor(reason);
     leaderSays({ t7: { auto: reason, manual: reason } });
     assert.ok(labels(open()).includes(`Can't suspend: ${text}`), `${reason}: ${labels(open()).join(", ")}`);
 
@@ -230,6 +241,7 @@ test("a suspended agent's tab says it is already suspended", () => {
 
 test("Suspend now still requests when a rule failed, to check again", () => {
   reset();
+  windowFocuses(["t7"]);
   leaderSays({ t7: { auto: "focused", manual: "focused" } });
   const view = open();
   choose(view, "Can't suspend: focused");
@@ -256,6 +268,45 @@ test("a pin removed since the leader's last pass no longer holds Suspend now bac
   reset();
   leaderSays({ t7: { auto: "pinned", manual: "pinned" } });
   assert.ok(labels(open()).includes("Suspend now"));
+});
+
+test("a tab left since the leader's last pass no longer shows focused", () => {
+  reset();
+  windowFocuses(["t9"]);
+  leaderSays({ t7: { auto: "focused", manual: "focused" } });
+  assert.ok(labels(open()).includes("Suspend now"), labels(open()).join(", "));
+});
+
+test("a tab left since the last pass shows the next live rule that fails", () => {
+  reset();
+  state.terminals[0].status = "working";
+  leaderSays({ t7: { auto: "focused", manual: "focused" } });
+  assert.ok(labels(open()).includes("Can't suspend: working"), labels(open()).join(", "));
+});
+
+test("a tab focused in any window since the last pass shows focused at once", () => {
+  reset();
+  windowFocuses(["t7"]);
+  leaderSays({ t7: { auto: null, manual: null } });
+  assert.ok(labels(open()).includes("Can't suspend: focused"), labels(open()).join(", "));
+  // A stale window entry (a copy that stopped) holds nothing back.
+  windowFocuses(["t7"], Date.now() - 150_000);
+  assert.ok(labels(open()).includes("Suspend now"), labels(open()).join(", "));
+});
+
+test("an agent that went idle since the last pass no longer shows working", () => {
+  reset();
+  leaderSays({ t7: { auto: "working", manual: "working" } });
+  assert.ok(labels(open()).includes("Suspend now"), labels(open()).join(", "));
+});
+
+test("a live rule outranks a slow rule's reason from the last pass", () => {
+  reset();
+  windowFocuses(["t7"]);
+  leaderSays({ t7: { auto: "background", manual: "background" } });
+  assert.ok(labels(open()).includes("Can't suspend: focused"), labels(open()).join(", "));
+  windowFocuses([]);
+  assert.ok(labels(open()).includes("Can't suspend: background processes"), labels(open()).join(", "));
 });
 
 test("a failed pin change is reported", async () => {

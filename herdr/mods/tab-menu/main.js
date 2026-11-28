@@ -27,6 +27,11 @@ import { run, props, closeOverlay, openOverlay, theme, keys, terminals, spaces, 
 const SUSPEND_REQUESTS = "tincho.suspend.requests";
 const SUSPEND_STATE = "tincho.suspend.state";
 const REQUEST_MS = 60_000;
+// WINDOWS: each tab-tree copy's entry { [id]: { at, focused: { [address]: ms }, seen } },
+// written at each focus change of its window and at least every minute; an
+// entry older than STALE_MS is ignored.
+const SUSPEND_WINDOWS = "tincho.suspend.windows";
+const STALE_MS = 150_000;
 const NEVER_SUSPEND = "herdr.never-suspend";
 const SUSPENDED = "herdr.suspended";
 
@@ -55,6 +60,12 @@ const REASONS = {
 };
 // Reasons the policy checks before the pin.
 const BEFORE_PIN = new Set(["remote", "suspended", "not-resumable"]);
+// The rules the menu checks again from live data (focus, then status, in the
+// policy's order): the leader's pass is up to 15 s old, so a tab left a moment
+// ago would still read "focused".
+const LIVE = new Set(["focused", "working", "blocked", "not-idle"]);
+// Reasons the policy gives only when every live rule passed.
+const AFTER_LIVE = new Set(["background", "processes-unknown", "not-installed"]);
 
 /** @param {unknown} value @returns {Record<string, any>} */
 const record = (value) => value && typeof value === "object" && !Array.isArray(value) ? /** @type {any} */ (value) : {};
@@ -68,6 +79,20 @@ function suspendState() {
 const isLocal = (address) => Boolean(address) && !address.includes("/");
 const terminalAt = (address) => terminals().find((t) => t.address === address);
 const pinned = (term) => term.labels?.[NEVER_SUSPEND] === "1";
+const statusOf = (t) => typeof t?.status === "string" ? t.status : t?.status?.state ?? null;
+
+// The first live rule that fails now, or null: in the focused tab of any
+// window (each tab-tree copy's fresh entry), working, blocked, not idle.
+function liveReason(term) {
+  const now = Date.now();
+  for (const entry of Object.values(record(shared(SUSPEND_WINDOWS)))) {
+    if (!Number.isFinite(entry?.at) || now - entry.at >= STALE_MS) continue;
+    if (Object.hasOwn(record(entry.focused), term.address)) return "focused";
+  }
+  const status = statusOf(term);
+  if (status === "working" || status === "blocked") return status;
+  return status === "idle" || status === "done" ? null : "not-idle";
+}
 
 // The local agent a tab shows (also a suspended one), or nothing.
 function tabAgent(address) {
@@ -77,13 +102,18 @@ function tabAgent(address) {
 }
 
 // Why "Suspend now" would fail now, or null: the labels first (they change at
-// once), then the leader's last pass (every 15 s). That pass skips the process
-// rule, so "background" shows only in a request's result.
+// once), then the leader's last pass (every 15 s), with focus and status
+// checked again live. That pass skips the process rule, so "background" shows
+// only in a request's result (or after one).
 function suspendReason(term) {
   if (Object.hasOwn(term.labels ?? {}, SUSPENDED)) return "suspended";
   let reason = suspendState().agents[term.address]?.manual ?? null;
   if (reason === "pinned" && !pinned(term)) reason = null; // unpinned since that pass
   if (pinned(term) && !BEFORE_PIN.has(reason)) return "pinned";
+  if (reason === null || LIVE.has(reason) || AFTER_LIVE.has(reason)) {
+    const live = liveReason(term);
+    if (live !== null || LIVE.has(reason)) return live;
+  }
   return reason;
 }
 
