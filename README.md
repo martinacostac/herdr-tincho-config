@@ -137,6 +137,13 @@ the settings footer. Pane headers and the Files/Changes UI stay as in
 `main`; the panels use the personal copies below. The status bar is
 `tincho-status`.
 
+Panes are rounded with Herdr's `corners` cut (Herdr 0.1.19+): the `main`
+block has a solid `background`, and its pane style sets `"corners": {
+"radii": [10, 10, 10, 10], "outside": "background" }` with no `radius` and no
+pane `background`. Programs that paint their own background (btop, vim) then
+stay inside the curve. Herdr ignores corners in overlays, so the job preview
+keeps its inset (below).
+
 ### Files and Changes
 
 Use **Files** and **Changes** on the right side of the status bar, just before

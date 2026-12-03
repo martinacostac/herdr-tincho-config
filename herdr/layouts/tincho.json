@@ -51,12 +51,12 @@
             {
               "id": "main",
               "type": "block",
+              "background": "background",
               "content": {
                 "tab": "active",
                 "pane": {
                   "gap": 8,
-                  "radius": 10,
-                  "background": "background",
+                  "corners": { "radii": [10, 10, 10, 10], "outside": "background" },
                   "lone": true,
                   "border": { "width": 1, "color": "border" },
                   "focus": { "width": 1, "color": "accent" },
